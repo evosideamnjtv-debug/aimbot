@@ -25,19 +25,19 @@ local LocalPlayer = Players.LocalPlayer
 
 --// Variables
 
-local RequiredDistance, Typing, Running, Animation, ServiceConnections = 2000, false, false, nil, {}
+local RequiredDistance, Typing, Running, Animation, ServiceConnections = 2000, false, true, nil, {}
+local ESPObjects = {}
 
 --// Script Settings
 
 Environment.Settings = {
 	Enabled = true,
-	TeamCheck = false,
+	TeamCheck = true,
 	AliveCheck = true,
-	WallCheck = false,
-	Sensitivity = 0,
+	WallCheck = false, -- ปิด WallCheck เพื่อลดแล็ค
+	Sensitivity = 0.1, -- เพิ่ม Sensitivity เล็กน้อยเพื่อลดแล็ค
 	ThirdPerson = false,
 	ThirdPersonSensitivity = 3,
-	TriggerKey = "MouseButton2",
 	Toggle = false,
 	LockPart = "Head"
 }
@@ -54,7 +54,185 @@ Environment.FOVSettings = {
 	Filled = false
 }
 
+Environment.ESPSettings = {
+	Enabled = true,
+	ShowBox = true,
+	ShowName = true,
+	ShowDistance = true,
+	ShowHealth = true,
+	BoxColor = Color3.fromRGB(255, 255, 255),
+	TeamColor = true,
+	BoxThickness = 1,
+	TextSize = 14
+}
+
 Environment.FOVCircle = Drawing.new("Circle")
+
+--// ESP Functions
+
+local function CreateESP(player)
+	local ESPTable = {
+		Player = player,
+		Drawings = {}
+	}
+
+	-- Box
+	ESPTable.Drawings.Box = Drawing.new("Square")
+	ESPTable.Drawings.Box.Visible = false
+	ESPTable.Drawings.Box.Color = Environment.ESPSettings.BoxColor
+	ESPTable.Drawings.Box.Thickness = Environment.ESPSettings.BoxThickness
+	ESPTable.Drawings.Box.Transparency = 1
+	ESPTable.Drawings.Box.Filled = false
+
+	-- Name
+	ESPTable.Drawings.Name = Drawing.new("Text")
+	ESPTable.Drawings.Name.Visible = false
+	ESPTable.Drawings.Name.Color = Color3.fromRGB(255, 255, 255)
+	ESPTable.Drawings.Name.Size = Environment.ESPSettings.TextSize
+	ESPTable.Drawings.Name.Center = true
+	ESPTable.Drawings.Name.Outline = true
+
+	-- Distance
+	ESPTable.Drawings.Distance = Drawing.new("Text")
+	ESPTable.Drawings.Distance.Visible = false
+	ESPTable.Drawings.Distance.Color = Color3.fromRGB(200, 200, 200)
+	ESPTable.Drawings.Distance.Size = Environment.ESPSettings.TextSize - 2
+	ESPTable.Drawings.Distance.Center = true
+	ESPTable.Drawings.Distance.Outline = true
+
+	-- Health Bar
+	ESPTable.Drawings.HealthBar = Drawing.new("Line")
+	ESPTable.Drawings.HealthBar.Visible = false
+	ESPTable.Drawings.HealthBar.Thickness = 2
+
+	-- Health Bar Outline
+	ESPTable.Drawings.HealthBarOutline = Drawing.new("Line")
+	ESPTable.Drawings.HealthBarOutline.Visible = false
+	ESPTable.Drawings.HealthBarOutline.Thickness = 4
+	ESPTable.Drawings.HealthBarOutline.Color = Color3.fromRGB(0, 0, 0)
+
+	ESPObjects[player] = ESPTable
+end
+
+local function RemoveESP(player)
+	if ESPObjects[player] then
+		for _, drawing in pairs(ESPObjects[player].Drawings) do
+			if drawing and drawing.Remove then
+				pcall(function()
+					drawing:Remove()
+				end)
+			end
+		end
+		ESPObjects[player] = nil
+	end
+end
+
+local function UpdateESP()
+	if not Environment.ESPSettings.Enabled then
+		for _, esp in pairs(ESPObjects) do
+			for _, drawing in pairs(esp.Drawings) do
+				drawing.Visible = false
+			end
+		end
+		return
+	end
+
+	for player, esp in pairs(ESPObjects) do
+		pcall(function()
+			if player and player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character:FindFirstChildOfClass("Humanoid") then
+				local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+				local rootPart = player.Character.HumanoidRootPart
+
+				if humanoid.Health > 0 then
+					local vector, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+					
+					if onScreen then
+						local head = player.Character:FindFirstChild("Head")
+						local legPosition = (rootPart.CFrame * CFrame.new(0, -3, 0)).Position
+						local headPosition = head and head.Position or (rootPart.CFrame * CFrame.new(0, 1.5, 0)).Position
+						
+						local topVector = Camera:WorldToViewportPoint(headPosition)
+						local bottomVector = Camera:WorldToViewportPoint(legPosition)
+						
+						local height = math.abs(topVector.Y - bottomVector.Y)
+						local width = height / 2
+
+						-- Box
+						if Environment.ESPSettings.ShowBox then
+							esp.Drawings.Box.Visible = true
+							esp.Drawings.Box.Size = Vector2(width, height)
+							esp.Drawings.Box.Position = Vector2(topVector.X - width / 2, topVector.Y)
+							
+							if Environment.ESPSettings.TeamColor and player.Team then
+								esp.Drawings.Box.Color = player.TeamColor.Color
+							else
+								esp.Drawings.Box.Color = Environment.ESPSettings.BoxColor
+							end
+						else
+							esp.Drawings.Box.Visible = false
+						end
+
+						-- Name
+						if Environment.ESPSettings.ShowName then
+							esp.Drawings.Name.Visible = true
+							esp.Drawings.Name.Text = player.Name
+							esp.Drawings.Name.Position = Vector2(topVector.X, topVector.Y - 18)
+						else
+							esp.Drawings.Name.Visible = false
+						end
+
+						-- Distance
+						if Environment.ESPSettings.ShowDistance then
+							local distance = math.floor((rootPart.Position - Camera.CFrame.Position).Magnitude)
+							esp.Drawings.Distance.Visible = true
+							esp.Drawings.Distance.Text = tostring(distance) .. "m"
+							esp.Drawings.Distance.Position = Vector2(topVector.X, bottomVector.Y + 5)
+						else
+							esp.Drawings.Distance.Visible = false
+						end
+
+						-- Health Bar
+						if Environment.ESPSettings.ShowHealth then
+							local healthPercent = humanoid.Health / humanoid.MaxHealth
+							local barHeight = height * healthPercent
+							
+							esp.Drawings.HealthBarOutline.Visible = true
+							esp.Drawings.HealthBarOutline.From = Vector2(topVector.X - width / 2 - 7, topVector.Y)
+							esp.Drawings.HealthBarOutline.To = Vector2(topVector.X - width / 2 - 7, topVector.Y + height)
+							
+							esp.Drawings.HealthBar.Visible = true
+							esp.Drawings.HealthBar.From = Vector2(topVector.X - width / 2 - 7, topVector.Y + height)
+							esp.Drawings.HealthBar.To = Vector2(topVector.X - width / 2 - 7, topVector.Y + height - barHeight)
+							
+							if healthPercent > 0.5 then
+								esp.Drawings.HealthBar.Color = Color3.fromRGB(0, 255, 0)
+							elseif healthPercent > 0.25 then
+								esp.Drawings.HealthBar.Color = Color3.fromRGB(255, 255, 0)
+							else
+								esp.Drawings.HealthBar.Color = Color3.fromRGB(255, 0, 0)
+							end
+						else
+							esp.Drawings.HealthBar.Visible = false
+							esp.Drawings.HealthBarOutline.Visible = false
+						end
+					else
+						for _, drawing in pairs(esp.Drawings) do
+							drawing.Visible = false
+						end
+					end
+				else
+					for _, drawing in pairs(esp.Drawings) do
+						drawing.Visible = false
+					end
+				end
+			else
+				for _, drawing in pairs(esp.Drawings) do
+					drawing.Visible = false
+				end
+			end
+		end)
+	end
+end
 
 --// UI Creation
 
@@ -63,6 +241,9 @@ local MainFrame = Instance.new("Frame")
 local Title = Instance.new("TextLabel")
 local EnableButton = Instance.new("TextButton")
 local DisableButton = Instance.new("TextButton")
+local TeamCheckButton = Instance.new("TextButton")
+local WallCheckButton = Instance.new("TextButton")
+local ESPButton = Instance.new("TextButton")
 local CloseButton = Instance.new("TextButton")
 local StatusLabel = Instance.new("TextLabel")
 local UICorner = Instance.new("UICorner")
@@ -70,13 +251,14 @@ local UICorner = Instance.new("UICorner")
 ScreenGui.Name = "AimbotUI"
 ScreenGui.Parent = game.CoreGui
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.ResetOnSpawn = false
 
 MainFrame.Name = "MainFrame"
 MainFrame.Parent = ScreenGui
 MainFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
 MainFrame.BorderSizePixel = 0
-MainFrame.Position = UDim2.new(0.5, -150, 0.5, -100)
-MainFrame.Size = UDim2.new(0, 300, 0, 200)
+MainFrame.Position = UDim2.new(0.5, -150, 0.5, -175)
+MainFrame.Size = UDim2.new(0, 300, 0, 350)
 MainFrame.Active = true
 MainFrame.Draggable = true
 
@@ -90,31 +272,31 @@ Title.BackgroundTransparency = 1
 Title.Position = UDim2.new(0, 0, 0, 0)
 Title.Size = UDim2.new(1, 0, 0, 40)
 Title.Font = Enum.Font.GothamBold
-Title.Text = "Aimbot Controller"
+Title.Text = "Aimbot + ESP Controller"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-Title.TextSize = 20
+Title.TextSize = 18
 
 StatusLabel.Name = "StatusLabel"
 StatusLabel.Parent = MainFrame
 StatusLabel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 StatusLabel.BackgroundTransparency = 1
-StatusLabel.Position = UDim2.new(0, 0, 0, 50)
+StatusLabel.Position = UDim2.new(0, 0, 0, 45)
 StatusLabel.Size = UDim2.new(1, 0, 0, 30)
 StatusLabel.Font = Enum.Font.Gotham
-StatusLabel.Text = "Status: เปิดใช้งาน"
+StatusLabel.Text = "Status: เปิดใช้งาน (Auto-Lock)"
 StatusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
-StatusLabel.TextSize = 16
+StatusLabel.TextSize = 14
 
 EnableButton.Name = "EnableButton"
 EnableButton.Parent = MainFrame
 EnableButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
 EnableButton.BorderSizePixel = 0
-EnableButton.Position = UDim2.new(0.1, 0, 0.5, 0)
+EnableButton.Position = UDim2.new(0.1, 0, 0.25, 0)
 EnableButton.Size = UDim2.new(0.35, 0, 0, 35)
 EnableButton.Font = Enum.Font.GothamBold
-EnableButton.Text = "เปิด"
+EnableButton.Text = "เปิด Aimbot"
 EnableButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-EnableButton.TextSize = 16
+EnableButton.TextSize = 14
 
 local EnableCorner = Instance.new("UICorner")
 EnableCorner.Parent = EnableButton
@@ -124,23 +306,68 @@ DisableButton.Name = "DisableButton"
 DisableButton.Parent = MainFrame
 DisableButton.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
 DisableButton.BorderSizePixel = 0
-DisableButton.Position = UDim2.new(0.55, 0, 0.5, 0)
+DisableButton.Position = UDim2.new(0.55, 0, 0.25, 0)
 DisableButton.Size = UDim2.new(0.35, 0, 0, 35)
 DisableButton.Font = Enum.Font.GothamBold
-DisableButton.Text = "ปิด"
+DisableButton.Text = "ปิด Aimbot"
 DisableButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-DisableButton.TextSize = 16
+DisableButton.TextSize = 14
 
 local DisableCorner = Instance.new("UICorner")
 DisableCorner.Parent = DisableButton
 DisableCorner.CornerRadius = UDim.new(0, 8)
 
+TeamCheckButton.Name = "TeamCheckButton"
+TeamCheckButton.Parent = MainFrame
+TeamCheckButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+TeamCheckButton.BorderSizePixel = 0
+TeamCheckButton.Position = UDim2.new(0.1, 0, 0.42, 0)
+TeamCheckButton.Size = UDim2.new(0.35, 0, 0, 35)
+TeamCheckButton.Font = Enum.Font.GothamBold
+TeamCheckButton.Text = "TeamCheck: ON"
+TeamCheckButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+TeamCheckButton.TextSize = 11
+
+local TeamCorner = Instance.new("UICorner")
+TeamCorner.Parent = TeamCheckButton
+TeamCorner.CornerRadius = UDim.new(0, 8)
+
+WallCheckButton.Name = "WallCheckButton"
+WallCheckButton.Parent = MainFrame
+WallCheckButton.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+WallCheckButton.BorderSizePixel = 0
+WallCheckButton.Position = UDim2.new(0.55, 0, 0.42, 0)
+WallCheckButton.Size = UDim2.new(0.35, 0, 0, 35)
+WallCheckButton.Font = Enum.Font.GothamBold
+WallCheckButton.Text = "WallCheck: OFF"
+WallCheckButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+WallCheckButton.TextSize = 11
+
+local WallCorner = Instance.new("UICorner")
+WallCorner.Parent = WallCheckButton
+WallCorner.CornerRadius = UDim.new(0, 8)
+
+ESPButton.Name = "ESPButton"
+ESPButton.Parent = MainFrame
+ESPButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+ESPButton.BorderSizePixel = 0
+ESPButton.Position = UDim2.new(0.1, 0, 0.59, 0)
+ESPButton.Size = UDim2.new(0.8, 0, 0, 35)
+ESPButton.Font = Enum.Font.GothamBold
+ESPButton.Text = "ESP: ON"
+ESPButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ESPButton.TextSize = 14
+
+local ESPCorner = Instance.new("UICorner")
+ESPCorner.Parent = ESPButton
+ESPCorner.CornerRadius = UDim.new(0, 8)
+
 CloseButton.Name = "CloseButton"
 CloseButton.Parent = MainFrame
 CloseButton.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
 CloseButton.BorderSizePixel = 0
-CloseButton.Position = UDim2.new(0.25, 0, 0.75, 0)
-CloseButton.Size = UDim2.new(0.5, 0, 0, 35)
+CloseButton.Position = UDim2.new(0.1, 0, 0.8, 0)
+CloseButton.Size = UDim2.new(0.8, 0, 0, 40)
 CloseButton.Font = Enum.Font.GothamBold
 CloseButton.Text = "ปิด UI (กด INSERT เปิดอีกครั้ง)"
 CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -154,7 +381,7 @@ CloseCorner.CornerRadius = UDim.new(0, 8)
 
 local function UpdateStatus()
 	if Environment.Settings.Enabled then
-		StatusLabel.Text = "Status: เปิดใช้งาน"
+		StatusLabel.Text = "Status: เปิดใช้งาน (Auto-Lock)"
 		StatusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
 	else
 		StatusLabel.Text = "Status: ปิดใช้งาน"
@@ -162,15 +389,45 @@ local function UpdateStatus()
 	end
 end
 
+local function UpdateTeamCheck()
+	if Environment.Settings.TeamCheck then
+		TeamCheckButton.Text = "TeamCheck: ON"
+		TeamCheckButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+	else
+		TeamCheckButton.Text = "TeamCheck: OFF"
+		TeamCheckButton.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+	end
+end
+
+local function UpdateWallCheck()
+	if Environment.Settings.WallCheck then
+		WallCheckButton.Text = "WallCheck: ON"
+		WallCheckButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+	else
+		WallCheckButton.Text = "WallCheck: OFF"
+		WallCheckButton.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+	end
+end
+
+local function UpdateESPButton()
+	if Environment.ESPSettings.Enabled then
+		ESPButton.Text = "ESP: ON"
+		ESPButton.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+	else
+		ESPButton.Text = "ESP: OFF"
+		ESPButton.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+	end
+end
+
 EnableButton.MouseButton1Click:Connect(function()
 	Environment.Settings.Enabled = true
 	Environment.FOVSettings.Enabled = true
+	Running = true
 	UpdateStatus()
 	
-	local notification = game:GetService("StarterGui")
-	notification:SetCore("SendNotification", {
+	game:GetService("StarterGui"):SetCore("SendNotification", {
 		Title = "Aimbot",
-		Text = "เปิดใช้งานแล้ว!",
+		Text = "เปิดใช้งานแล้ว! (ล็อกอัตโนมัติ)",
 		Duration = 3
 	})
 end)
@@ -178,13 +435,58 @@ end)
 DisableButton.MouseButton1Click:Connect(function()
 	Environment.Settings.Enabled = false
 	Environment.FOVSettings.Enabled = false
-	CancelLock()
+	Running = false
+	if Environment.Locked then
+		Environment.Locked = nil
+		if Animation then Animation:Cancel() end
+		Environment.FOVCircle.Color = Environment.FOVSettings.Color
+	end
 	UpdateStatus()
 	
-	local notification = game:GetService("StarterGui")
-	notification:SetCore("SendNotification", {
+	game:GetService("StarterGui"):SetCore("SendNotification", {
 		Title = "Aimbot",
 		Text = "ปิดใช้งานแล้ว!",
+		Duration = 3
+	})
+end)
+
+TeamCheckButton.MouseButton1Click:Connect(function()
+	Environment.Settings.TeamCheck = not Environment.Settings.TeamCheck
+	UpdateTeamCheck()
+	
+	game:GetService("StarterGui"):SetCore("SendNotification", {
+		Title = "Team Check",
+		Text = Environment.Settings.TeamCheck and "เปิดแล้ว - ไม่ล็อกทีมเดียวกัน" or "ปิดแล้ว - ล็อกได้ทุกคน",
+		Duration = 3
+	})
+end)
+
+WallCheckButton.MouseButton1Click:Connect(function()
+	Environment.Settings.WallCheck = not Environment.Settings.WallCheck
+	UpdateWallCheck()
+	
+	game:GetService("StarterGui"):SetCore("SendNotification", {
+		Title = "Wall Check",
+		Text = Environment.Settings.WallCheck and "เปิดแล้ว (อาจแล็ค)" or "ปิดแล้ว - ล็อกทะลุกำแพง",
+		Duration = 3
+	})
+end)
+
+ESPButton.MouseButton1Click:Connect(function()
+	Environment.ESPSettings.Enabled = not Environment.ESPSettings.Enabled
+	UpdateESPButton()
+	
+	if not Environment.ESPSettings.Enabled then
+		for _, esp in pairs(ESPObjects) do
+			for _, drawing in pairs(esp.Drawings) do
+				drawing.Visible = false
+			end
+		end
+	end
+	
+	game:GetService("StarterGui"):SetCore("SendNotification", {
+		Title = "ESP",
+		Text = Environment.ESPSettings.Enabled and "เปิด ESP แล้ว!" or "ปิด ESP แล้ว!",
 		Duration = 3
 	})
 end)
@@ -205,35 +507,44 @@ end)
 
 --// Functions
 
-local function CancelLock()
-	Environment.Locked = nil
-	if Animation then Animation:Cancel() end
-	Environment.FOVCircle.Color = Environment.FOVSettings.Color
-end
-
 local function GetClosestPlayer()
 	if not Environment.Locked then
 		RequiredDistance = (Environment.FOVSettings.Enabled and Environment.FOVSettings.Amount or 2000)
 
 		for _, v in next, Players:GetPlayers() do
 			if v ~= LocalPlayer then
-				if v.Character and v.Character:FindFirstChild(Environment.Settings.LockPart) and v.Character:FindFirstChildOfClass("Humanoid") then
-					if Environment.Settings.TeamCheck and v.Team == LocalPlayer.Team then continue end
-					if Environment.Settings.AliveCheck and v.Character:FindFirstChildOfClass("Humanoid").Health <= 0 then continue end
-					if Environment.Settings.WallCheck and #(Camera:GetPartsObscuringTarget({v.Character[Environment.Settings.LockPart].Position}, v.Character:GetDescendants())) > 0 then continue end
+				pcall(function()
+					if v.Character and v.Character:FindFirstChild(Environment.Settings.LockPart) and v.Character:FindFirstChildOfClass("Humanoid") then
+						if Environment.Settings.TeamCheck and v.Team == LocalPlayer.Team then return end
+						if Environment.Settings.AliveCheck and v.Character:FindFirstChildOfClass("Humanoid").Health <= 0 then return end
+						
+						-- ปรับปรุง WallCheck ให้เบาลง
+						if Environment.Settings.WallCheck then
+							local ray = Ray.new(Camera.CFrame.Position, (v.Character[Environment.Settings.LockPart].Position - Camera.CFrame.Position).Unit * 500)
+							local part = workspace:FindPartOnRayWithIgnoreList(ray, {LocalPlayer.Character, Camera})
+							if part and not part:IsDescendantOf(v.Character) then return end
+						end
 
-					local Vector, OnScreen = Camera:WorldToViewportPoint(v.Character[Environment.Settings.LockPart].Position)
-					local Distance = (Vector2(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y) - Vector2(Vector.X, Vector.Y)).Magnitude
+						local Vector, OnScreen = Camera:WorldToViewportPoint(v.Character[Environment.Settings.LockPart].Position)
+						local Distance = (Vector2(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y) - Vector2(Vector.X, Vector.Y)).Magnitude
 
-					if Distance < RequiredDistance and OnScreen then
-						RequiredDistance = Distance
-						Environment.Locked = v
+						if Distance < RequiredDistance and OnScreen then
+							RequiredDistance = Distance
+							Environment.Locked = v
+						end
 					end
-				end
+				end)
 			end
 		end
-	elseif (Vector2(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y) - Vector2(Camera:WorldToViewportPoint(Environment.Locked.Character[Environment.Settings.LockPart].Position).X, Camera:WorldToViewportPoint(Environment.Locked.Character[Environment.Settings.LockPart].Position).Y)).Magnitude > RequiredDistance then
-		CancelLock()
+	elseif Environment.Locked and Environment.Locked.Character and Environment.Locked.Character:FindFirstChild(Environment.Settings.LockPart) then
+		local Vector, OnScreen = Camera:WorldToViewportPoint(Environment.Locked.Character[Environment.Settings.LockPart].Position)
+		if not OnScreen or (Vector2(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y) - Vector2(Vector.X, Vector.Y)).Magnitude > RequiredDistance then
+			Environment.Locked = nil
+			if Animation then Animation:Cancel() end
+			Environment.FOVCircle.Color = Environment.FOVSettings.Color
+		end
+	else
+		Environment.Locked = nil
 	end
 end
 
@@ -247,10 +558,29 @@ ServiceConnections.TypingEndedConnection = UserInputService.TextBoxFocusReleased
 	Typing = false
 end)
 
---// Main
+--// Player Added/Removed for ESP
+
+Players.PlayerAdded:Connect(function(player)
+	wait(1)
+	CreateESP(player)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	RemoveESP(player)
+end)
+
+for _, player in pairs(Players:GetPlayers()) do
+	if player ~= LocalPlayer then
+		CreateESP(player)
+	end
+end
+
+--// Main Loop
 
 local function Load()
+	-- Main RenderStepped (ใช้สำหรับ Aimbot และ FOV)
 	ServiceConnections.RenderSteppedConnection = RunService.RenderStepped:Connect(function()
+		-- FOV Circle
 		if Environment.FOVSettings.Enabled and Environment.Settings.Enabled then
 			Environment.FOVCircle.Radius = Environment.FOVSettings.Amount
 			Environment.FOVCircle.Thickness = Environment.FOVSettings.Thickness
@@ -264,77 +594,35 @@ local function Load()
 			Environment.FOVCircle.Visible = false
 		end
 
-		if Running and Environment.Settings.Enabled then
+		-- Auto-Lock Aimbot
+		if Running and Environment.Settings.Enabled and not Typing then
 			GetClosestPlayer()
 
-			if Environment.Locked then
-				if Environment.Settings.ThirdPerson then
-					Environment.Settings.ThirdPersonSensitivity = mathclamp(Environment.Settings.ThirdPersonSensitivity, 0.1, 5)
+			if Environment.Locked and Environment.Locked.Character and Environment.Locked.Character:FindFirstChild(Environment.Settings.LockPart) then
+				pcall(function()
+					if Environment.Settings.ThirdPerson then
+						Environment.Settings.ThirdPersonSensitivity = mathclamp(Environment.Settings.ThirdPersonSensitivity, 0.1, 5)
 
-					local Vector = Camera:WorldToViewportPoint(Environment.Locked.Character[Environment.Settings.LockPart].Position)
-					mousemoverel((Vector.X - UserInputService:GetMouseLocation().X) * Environment.Settings.ThirdPersonSensitivity, (Vector.Y - UserInputService:GetMouseLocation().Y) * Environment.Settings.ThirdPersonSensitivity)
-				else
-					if Environment.Settings.Sensitivity > 0 then
-						Animation = TweenService:Create(Camera, TweenInfo.new(Environment.Settings.Sensitivity, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {CFrame = CFrame.new(Camera.CFrame.Position, Environment.Locked.Character[Environment.Settings.LockPart].Position)})
-						Animation:Play()
+						local Vector = Camera:WorldToViewportPoint(Environment.Locked.Character[Environment.Settings.LockPart].Position)
+						mousemoverel((Vector.X - UserInputService:GetMouseLocation().X) * Environment.Settings.ThirdPersonSensitivity, (Vector.Y - UserInputService:GetMouseLocation().Y) * Environment.Settings.ThirdPersonSensitivity)
 					else
-						Camera.CFrame = CFrame.new(Camera.CFrame.Position, Environment.Locked.Character[Environment.Settings.LockPart].Position)
+						if Environment.Settings.Sensitivity > 0 then
+							Animation = TweenService:Create(Camera, TweenInfo.new(Environment.Settings.Sensitivity, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {CFrame = CFrame.new(Camera.CFrame.Position, Environment.Locked.Character[Environment.Settings.LockPart].Position)})
+							Animation:Play()
+						else
+							Camera.CFrame = CFrame.new(Camera.CFrame.Position, Environment.Locked.Character[Environment.Settings.LockPart].Position)
+						end
 					end
-				end
 
-				Environment.FOVCircle.Color = Environment.FOVSettings.LockedColor
+					Environment.FOVCircle.Color = Environment.FOVSettings.LockedColor
+				end)
 			end
 		end
 	end)
 
-	ServiceConnections.InputBeganConnection = UserInputService.InputBegan:Connect(function(Input)
-		if not Typing then
-			pcall(function()
-				if Input.KeyCode == Enum.KeyCode[Environment.Settings.TriggerKey] then
-					if Environment.Settings.Toggle then
-						Running = not Running
-
-						if not Running then
-							CancelLock()
-						end
-					else
-						Running = true
-					end
-				end
-			end)
-
-			pcall(function()
-				if Input.UserInputType == Enum.UserInputType[Environment.Settings.TriggerKey] then
-					if Environment.Settings.Toggle then
-						Running = not Running
-
-						if not Running then
-							CancelLock()
-						end
-					else
-						Running = true
-					end
-				end
-			end)
-		end
-	end)
-
-	ServiceConnections.InputEndedConnection = UserInputService.InputEnded:Connect(function(Input)
-		if not Typing then
-			if not Environment.Settings.Toggle then
-				pcall(function()
-					if Input.KeyCode == Enum.KeyCode[Environment.Settings.TriggerKey] then
-						Running = false; CancelLock()
-					end
-				end)
-
-				pcall(function()
-					if Input.UserInputType == Enum.UserInputType[Environment.Settings.TriggerKey] then
-						Running = false; CancelLock()
-					end
-				end)
-			end
-		end
+	-- ESP Update (ใช้ Heartbeat แทน RenderStepped เพื่อลดแล็ค)
+	ServiceConnections.ESPConnection = RunService.Heartbeat:Connect(function()
+		UpdateESP()
 	end)
 end
 
@@ -347,13 +635,27 @@ function Environment.Functions:Exit()
 		v:Disconnect()
 	end
 
-	if Environment.FOVCircle.Remove then Environment.FOVCircle:Remove() end
-	if ScreenGui then ScreenGui:Destroy() end
+	if Environment.FOVCircle.Remove then 
+		pcall(function()
+			Environment.FOVCircle:Remove()
+		end)
+	end
+	
+	for player, _ in pairs(ESPObjects) do
+		RemoveESP(player)
+	end
+	
+	if ScreenGui then 
+		pcall(function()
+			ScreenGui:Destroy()
+		end)
+	end
 
 	getgenv().Aimbot.Functions = nil
 	getgenv().Aimbot = nil
 	
-	Load = nil; GetClosestPlayer = nil; CancelLock = nil
+	Load = nil
+	GetClosestPlayer = nil
 end
 
 function Environment.Functions:Restart()
@@ -367,13 +669,12 @@ end
 function Environment.Functions:ResetSettings()
 	Environment.Settings = {
 		Enabled = true,
-		TeamCheck = false,
+		TeamCheck = true,
 		AliveCheck = true,
 		WallCheck = false,
-		Sensitivity = 0,
+		Sensitivity = 0.1,
 		ThirdPerson = false,
 		ThirdPersonSensitivity = 3,
-		TriggerKey = "MouseButton2",
 		Toggle = false,
 		LockPart = "Head"
 	}
@@ -389,6 +690,18 @@ function Environment.Functions:ResetSettings()
 		Thickness = 1,
 		Filled = false
 	}
+	
+	Environment.ESPSettings = {
+		Enabled = true,
+		ShowBox = true,
+		ShowName = true,
+		ShowDistance = true,
+		ShowHealth = true,
+		BoxColor = Color3.fromRGB(255, 255, 255),
+		TeamColor = true,
+		BoxThickness = 1,
+		TextSize = 14
+	}
 end
 
 --// Load
@@ -398,7 +711,7 @@ Load()
 --// Notification
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
-	Title = "Aimbot UI",
-	Text = "โหลดสำเร็จ! กด INSERT เพื่อเปิด/ปิด UI",
+	Title = "Aimbot + ESP Loaded",
+	Text = "✅ ล็อกอัตโนมัติ! 🔧 ปิด WallCheck แล้ว (ลดแล็ค)",
 	Duration = 5
 })
